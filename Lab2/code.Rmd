@@ -1,0 +1,245 @@
+---
+title: "Лабораторная работа: Импорт и профилирование данных"
+author: "Вьюков Ярослав Александрович, 2271"
+output:
+  html_document:
+    toc: true
+    embed-resources: true
+---
+
+# 1. Библиотеки
+
+```{r setup}
+library(tidyverse)
+library(janitor)
+library(skimr)
+library(visdat)
+library(DataExplorer)
+```
+
+# 2. Параметры файла
+
+```{r}
+read_lines("data/raw/AirQualityUCI.csv", n_max = 5)
+read_lines("data/raw/AirQualityUCI.csv", skip = 9355)
+guess_encoding("data/raw/AirQualityUCI.csv")
+```
+
+Отчёт по выводу
+
+| Параметр | Найденное значение | Чем подтверждено |
+|------------------------|------------------------|------------------------|
+| Разделитель полей | ; | Вывод read_lines(..., n_max = 5) |
+| Десятичный знак | , | Вывод read_lines(..., n_max = 5) |
+| Кодировка | ASCII | Вывод guess_encoding("data/raw/AirQualityUCI.csv") |
+| Значения, которые обозначают пропуски | -200 | В выводе read_lines(..., skip = 9355) можно заметить значение -200 в столбце NMHC(GT), которое не может быть отрицательным |
+| Число служебных строк перед таблицей | 1 | Вывод read_lines(..., n_max = 5) показал служебную строку |
+| Наличие пустых строк | Да | Вывод read_lines(..., skip = 9355) показывает строки, состоящие только из разделителей ; |
+| Наличие пустых стобцов | Да | Вывод read_lines(...) в конце первой служебной строки можно заметить пустой столбец (";;") |
+
+# 3. Импорт основного набора по параметрам выше
+
+```{r}
+df_raw <- read_csv2(
+  "data/raw/AirQualityUCI.csv",
+  skip = 0, 
+  na = c("", "NA", "-200"),
+  locale = locale(
+    encoding = "ASCII",
+    decimal_mark = ","
+  ),
+  col_types = cols(Date = col_character(), Time = col_character())
+)
+glimpse(df_raw)
+spec(df_raw)
+problems(df_raw)
+```
+
+Пояснение каждого параметра:
+
+- `skip = 0` - не пропускает строки в начале файла. При неправильном значении можно было бы пропустить заголовок или часть данных
+- `na = c("", "NA", "-200")` - определяет значения, которые необходимо считать пропусками, например значение -200 могло бы остаться и считаться как полноценное числовое значение, искажая анализ
+- `encoding = "ASCII"` - указывает кодировку файла. При неверно выбранной кодировке текстовые данные будут отображаться некорректон
+- `decimal_mark = ","` - указывается, что десятичная часть числа отделяется запятой. Если указать неверную десятичную часть, числа будут считываться некорректно
+- `col_types = cols(...)` - задаёт типы конкретных столбцов при чтении. Без них R мог бы попытаться автоматически преобразовать даты и время
+
+В выводе консоли присутствуют строки, которые явно указывают на наличие пустых столбцов:
+
+```         
+New names:
+`` -> `...16`
+`` -> `...17`
+```
+
+# 4. Файл с проблемной кодировкой
+
+```{r}
+df_default <- read_delim(
+  "data/raw/students.csv",
+  delim = ";"
+)
+head(df_default, 5)
+```
+
+```{r}
+read_lines("data/raw/students.csv", n_max = 5)
+read_lines("data/raw/students.csv", skip = 9355)
+guess_encoding("data/raw/students.csv")
+```
+
+```{r}
+path <- "data/raw/students.csv"
+text <- iconv(
+  readLines(path, encoding = "UTF-8"),
+  from = "UTF-8", to = "latin1")
+Encoding(text) <- "UTF-8"
+text <- paste(text, collapse = "\n")
+df_raw <- read_delim(
+  I(text),
+  delim = ";",
+  locale = locale(encoding = "UTF-8"),
+  comment="",
+  skip=0
+)
+glimpse(df_raw)
+spec(df_raw)
+problems(df_raw)
+head(df_raw, 5)
+```
+
+Подобранные параметры: skip = 0 comment = "" encoding = "UTF-8"
+
+# 5. Tidy data
+
+```{r}
+df_raw <- read_csv2(
+  "data/raw/AirQualityUCI.csv",
+  skip = 0, 
+  na = c("", "NA", "-200"),
+  locale = locale(
+    encoding = "ASCII",
+    decimal_mark = ","
+  ),
+  col_types = cols(Date = col_character(), Time = col_character())
+)
+glimpse(df_raw)
+spec(df_raw)
+problems(df_raw)
+```
+
+```{r}
+df_tidy <- df_raw |>
+  clean_names() |>
+  remove_empty(which = c("rows", "cols")) |>
+   mutate(
+    datetime = parse_date_time(
+      paste(date, time),
+      orders = "dmy HMS",
+      tz = "Europe/London"
+    )
+  )
+```
+
+```{r}
+nrow(df_raw)
+ncol(df_raw)
+nrow(df_tidy)
+ncol(df_tidy)
+
+sum(is.na(df_raw$datetime))
+sum(is.na(df_tidy$datetime))
+```
+
+```{r}
+failed_datetime <- sum(
+  !is.na(df_tidy$date) &
+  !is.na(df_tidy$time) &
+  is.na(df_tidy$datetime)
+)
+
+missing_datetime <- sum(is.na(df_tidy$datetime))
+
+failed_datetime
+missing_datetime
+```
+
+```{r}
+glimpse(df_raw)
+```
+
+```{r}
+glimpse(df_tidy)
+```
+
+| Имя до        | Имя после    |
+|---------------|--------------|
+| Date          | date         |
+| Time          | time         |
+| CO(GT)        | co_gt        |
+| PT08.S1(CO)   | pt08_s1_co   |
+| NMHC(GT)      | nmhc_gt      |
+| C6H6(GT)      | c6h6_gt      |
+| PT08.S2(NMHC) | pt08_s2_nmhc |
+| NOx(GT)       | n_ox_gt      |
+| PT08.S3(NOx)  | pt08_s3_n_ox |
+| NO2(GT)       | no2_gt       |
+| PT08.S4(NO2)  | pt08_s4_no2  |
+| PT08.S5(O3)   | pt08_s5_o3   |
+| T             | t            |
+| RH            | rh           |
+| AH            | ah           |
+| ...16         |              |
+| ...17         |              |
+
+|                          | До   | После |
+|--------------------------|------|-------|
+| Число строк              | 9471 | 9357  |
+| Число столбцов           | 17   | 16    |
+| Число NA в метке времени | 0    | 2     |
+
+Итоговые типы:
+
+```         
+$ date         <chr>
+$ time         <chr>
+$ co_gt        <dbl>
+$ pt08_s1_co   <dbl>
+$ nmhc_gt      <dbl>
+$ c6h6_gt      <dbl>
+$ pt08_s2_nmhc <dbl>
+$ n_ox_gt      <dbl>
+$ pt08_s3_n_ox <dbl>
+$ no2_gt       <dbl>
+$ pt08_s4_no2  <dbl>
+$ pt08_s5_o3   <dbl>
+$ t            <dbl>
+$ rh           <dbl>
+$ ah           <dbl>
+$ datetime     <dttm>
+```
+
+# 6. Профилирование
+
+```{r}
+skim(df_tidy)
+```
+
+```{r}
+vis_dat(df_tidy)
+```
+
+```{r}
+vis_miss(df_tidy)
+```
+
+```{r}
+create_report(
+  df_tidy,
+  output_file = "data/clean/air_quality_profile.html"
+)
+```
+
+```{r}
+get_dupes(df_tidy)
+```
+
